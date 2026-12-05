@@ -54,6 +54,13 @@ final class HtmlWriter
         if (!$this->length || $this->last() === "\n") {
             return;
         }
+        $this->trimSpaces();
+        $this->push("\n", false);
+    }
+
+    /** Drops the spaces at the end of the text. */
+    private function trimSpaces(): void
+    {
         while ($this->parts) {
             $at = count($this->parts) - 1;
             $part = $this->parts[$at];
@@ -71,7 +78,6 @@ final class HtmlWriter
         if (strlen($this->struck) !== $this->length) {
             $this->struck = substr($this->struck, 0, $this->length);
         }
-        $this->push("\n", false);
     }
 
     public function addText(string $raw, bool $struck): void
@@ -79,8 +85,14 @@ final class HtmlWriter
         $text = str_replace(Normalize::DECIMAL_MARK, '', Html::decodeEntities($raw));
         $collapsed = preg_replace('/[\t\n\r\f ]+/u', ' ', $text);
         $collapsed = preg_replace('/[ \x{00A0}\x{202F}\x{2009}\x{2007}\x{2002}-\x{2006}\x{3000}]{2,}/u', ' ', $collapsed);
+        $tail = Normalize::asciiDigits($this->tail(8));
         if ($collapsed === ' ') {
             $this->space($struck);
+        } elseif (preg_match('/^ ?[.,][0-9]{1,2}(?![0-9])/u', $collapsed) && preg_match('/[0-9] ?\z/u', $tail)
+            && !preg_match('/[.,][0-9]{1,2} ?\z/u', $tail)) {
+            // The cents in their own element after a space: `189 <span>,99</span>` is 189,99.
+            $this->trimSpaces();
+            $this->push(preg_replace('/^ /u', '', $collapsed), $struck);
         } elseif ($collapsed !== '') {
             $leading = $this->length === 0 || preg_match('/\s/u', $this->last()) === 1;
             $this->push($leading ? preg_replace('/^ /u', '', $collapsed) : $collapsed, $struck);
@@ -93,8 +105,18 @@ final class HtmlWriter
         $t = Normalize::asciiDigits(Text::trim($clean));
         $before = Normalize::asciiDigits($this->tail(8));
         $afterNumber = preg_match('/[0-9]\z/u', $before) === 1;
-        if (preg_match('/^([0-9]{2})(?:\s*([^0-9]+))?\z/u', $t, $cents) && $afterNumber && !preg_match('/[.,][0-9]{1,2}\z/u', $before)) {
-            $this->push(Normalize::DECIMAL_MARK . $cents[1] . (isset($cents[2]) && $cents[2] !== '' ? ' ' . Text::trim($cents[2]) : ''), $struck);
+        $isCents = preg_match('/^([0-9]{2})(?:\s*([^0-9]+))?\z/u', $t, $cents) === 1;
+        $unit = $isCents && isset($cents[2]) && $cents[2] !== '' ? ' ' . Text::trim($cents[2]) : '';
+        if ($isCents && $afterNumber && !preg_match('/[.,][0-9]{1,2}\z/u', $before)) {
+            $this->push(Normalize::DECIMAL_MARK . $cents[1] . $unit, $struck);
+        } elseif ($isCents && preg_match('/[0-9][.,]\z/u', $before) && !preg_match('/[.,][0-9]{1,2}[.,]\z/u', $before)) {
+            // `109,<sup>99</sup>`: the decimal mark is already written.
+            $this->push($cents[1] . $unit, $struck);
+        } elseif ($isCents && preg_match('/[0-9] \z/u', $before) && !preg_match('/[.,][0-9]{1,2} \z/u', $before)) {
+            // `89 <sup>99</sup>`: a space between the number and its cents. A two-digit footnote after a
+            // space (`$999 <sup>12</sup>`) reads as cents too: rare, while a space before the cents is not.
+            $this->trimSpaces();
+            $this->push(Normalize::DECIMAL_MARK . $cents[1] . $unit, $struck);
         } elseif (preg_match('/^[.,][0-9]{1,2}\z/u', $t) && $afterNumber) {
             $this->push(Normalize::DECIMAL_MARK . substr($t, 1), $struck);
         } elseif (preg_match('/^[23]\z/u', $t) && preg_match('/m\z/u', $before)) {

@@ -12,6 +12,14 @@ describe('HTML fragments', () => {
     expect(short(parsePrice('<span>12<sup>99</sup> €</span>'))).toBe('12.99 EUR')
     expect(short(parsePrice('<span>1.299<sup>00</sup> €</span>'))).toBe('1299.00 EUR')
     expect(parsePrice('<span>$59<sup>99</sup></span>')!.raw).toBe('$59.99')
+    // the cents after a space or after the decimal mark, in their own element
+    expect(short(parsePrice('<span class="p"> 89 <sup>99</sup> </span> <span>Lei</span>'))).toBe('89.99 RON?')
+    expect(short(parsePrice('<span>109,<sup class="decimal">99</sup> lei</span>'))).toBe('109.99 RON?')
+    expect(short(parsePrice('<span><span>21</span>,<sup>99</sup> <span>€</span></span>'))).toBe('21.99 EUR')
+    expect(short(parsePrice('<p>189 <span class="d"><span>,99</span> <span>lei</span></span></p>'))).toBe('189.99 RON?')
+    expect(short(parsePrice('<p>1.099 <sup>99</sup> lei</p>'))).toBe('1099.99 RON?')
+    // a footnote after a space stays a footnote
+    expect(short(parsePrice('<p>19,99 € <sup>1</sup></p>'))).toBe('19.99 EUR')
   })
 
   it('does not take a footnote or m² for cents', () => {

@@ -103,6 +103,11 @@ class Writer:
     def block(self) -> None:
         if not self.length or self.last() == "\n":
             return
+        self.trim_spaces()
+        self.push("\n", False)
+
+    def trim_spaces(self) -> None:
+        """Drops the spaces at the end of the text."""
         while self.parts:
             part = self.parts[-1]
             kept = part.rstrip(" ")
@@ -114,13 +119,17 @@ class Writer:
             else:
                 self.parts.pop()
         del self.struck[self.length:]
-        self.push("\n", False)
 
     def add_text(self, raw: str, struck: bool) -> None:
         collapsed = decode_entities(raw).replace(DECIMAL_MARK, "")
         collapsed = SPECIAL_SPACES.sub(" ", re.sub(r"[\t\n\r\f ]+", " ", collapsed))
         if collapsed == " ":
             self.space(struck)
+        elif re.match(r" ?[.,][0-9]{1,2}(?![0-9])", collapsed) and re.search(r"[0-9] ?\Z", tail := ascii_digits(self.tail(8))) \
+                and not re.search(r"[.,][0-9]{1,2} ?\Z", tail):
+            # The cents in their own element after a space: `189 <span>,99</span>` is 189,99.
+            self.trim_spaces()
+            self.push(collapsed[1:] if collapsed.startswith(" ") else collapsed, struck)
         elif collapsed:
             if (not self.length or re.search(r"\s", self.last())) and collapsed.startswith(" "):
                 collapsed = collapsed[1:]
@@ -131,8 +140,17 @@ class Writer:
         before = ascii_digits(self.tail(8))
         after_number = bool(re.search(r"[0-9]\Z", before))
         cents = re.fullmatch(r"([0-9]{2})(?:\s*([^0-9]+))?", t)
+        unit = " " + cents[2].strip() if cents and cents[2] else ""
         if cents and after_number and not re.search(r"[.,][0-9]{1,2}\Z", before):
-            self.push(DECIMAL_MARK + cents[1] + (" " + cents[2].strip() if cents[2] else ""), struck)
+            self.push(DECIMAL_MARK + cents[1] + unit, struck)
+        elif cents and re.search(r"[0-9][.,]\Z", before) and not re.search(r"[.,][0-9]{1,2}[.,]\Z", before):
+            # `109,<sup>99</sup>`: the decimal mark is already written.
+            self.push(cents[1] + unit, struck)
+        elif cents and re.search(r"[0-9] \Z", before) and not re.search(r"[.,][0-9]{1,2} \Z", before):
+            # `89 <sup>99</sup>`: a space between the number and its cents. A two-digit footnote after a
+            # space (`$999 <sup>12</sup>`) reads as cents too: rare, while a space before the cents is not.
+            self.trim_spaces()
+            self.push(DECIMAL_MARK + cents[1] + unit, struck)
         elif re.fullmatch(r"[.,][0-9]{1,2}", t) and after_number:
             self.push(DECIMAL_MARK + t[1:], struck)
         elif t in ("2", "3") and before.endswith("m"):

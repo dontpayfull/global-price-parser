@@ -103,6 +103,12 @@ class Writer {
   block(): void {
     if (!this.length || this.last() === '\n')
       return
+    this.trimSpaces()
+    this.push('\n', false)
+  }
+
+  /** Drops the spaces at the end of the text. */
+  private trimSpaces(): void {
     while (this.parts.length) {
       const p = this.parts[this.parts.length - 1]!
       const kept = p.replace(/ +$/, '')
@@ -115,7 +121,6 @@ class Writer {
         this.parts.pop()
     }
     this.struck.length = this.length
-    this.push('\n', false)
   }
 
   /** `decode` is false for DOM text, which the parser has already decoded. */
@@ -126,6 +131,11 @@ class Writer {
       .replace(/[ \u00A0\u202F\u2009\u2007\u2002-\u2006\u3000]{2,}/g, ' ')
     if (collapsed === ' ')
       this.space(struck)
+    else if (/^ ?[.,]\d{1,2}(?!\d)/.test(collapsed) && /^(?![\s\S]*[.,]\d{1,2} ?$)[\s\S]*\d ?$/.test(asciiDigits(this.tail(8)))) {
+      // The cents in their own element after a space: `189 <span>,99</span>` is 189,99.
+      this.trimSpaces()
+      this.push(collapsed.replace(/^ /, ''), struck)
+    }
     else if (collapsed)
       this.push(this.length === 0 || /\s/.test(this.last()) ? collapsed.replace(/^ /, '') : collapsed, struck)
   }
@@ -137,9 +147,20 @@ class Writer {
     const before = asciiDigits(this.tail(8))
     const afterNumber = /\d$/.test(before)
     const cents = /^(\d{2})(?:\s*(\D+))?$/.exec(t)
+    const unit = cents?.[2] ? ` ${cents[2].trim()}` : ''
     if (cents && afterNumber && !/[.,]\d{1,2}$/.test(before)) {
       // `19<sup>99</sup>`, and `19<sup>99 €</sup>` with the symbol inside.
-      this.push(DECIMAL_MARK + cents[1]! + (cents[2] ? ` ${cents[2].trim()}` : ''), struck)
+      this.push(DECIMAL_MARK + cents[1]! + unit, struck)
+    }
+    else if (cents && /\d[.,]$/.test(before) && !/[.,]\d{1,2}[.,]$/.test(before)) {
+      // `109,<sup>99</sup>`: the decimal mark is already written.
+      this.push(cents[1]! + unit, struck)
+    }
+    else if (cents && /\d $/.test(before) && !/[.,]\d{1,2} $/.test(before)) {
+      // `89 <sup>99</sup>`: a space between the number and its cents. A two-digit footnote after a
+      // space (`$999 <sup>12</sup>`) reads as cents too: rare, while a space before the cents is not.
+      this.trimSpaces()
+      this.push(DECIMAL_MARK + cents[1]! + unit, struck)
     }
     else if (/^[.,]\d{1,2}$/.test(t) && afterNumber) {
       this.push(DECIMAL_MARK + t.slice(1), struck)
